@@ -1,65 +1,268 @@
-# -*- coding: utf-8 -*-
+
 import streamlit as st
 import pandas as pd
+from datetime import datetime
+from io import BytesIO
+
 from magazyn import generuj_towary, przyjecie, wydanie
 
-st.set_page_config(page_title="Magazyn Elektroniki", layout="centered")
+st.set_page_config(
+    page_title="Magazyn Elektroniki",
+    page_icon="📦",
+    layout="wide"
+)
 
-st.title("📦 System Zarządzania Magazynem Elektroniki")
-st.markdown("**Etap 1:** Praca w pamięci aplikacji (bez zapisu trwałych zmian na dysku).")
+# =========================
+# INICJALIZACJA
+# =========================
 
-# Inicjalizacja danych w sesji
 if "towary" not in st.session_state:
     st.session_state["towary"] = generuj_towary(seed=42)
 
-# Sekcja 1: Formularz operacji (Przyjęcie/Wydanie)
-st.subheader("📥 / 📤 Nowa operacja")
+if "historia" not in st.session_state:
+    st.session_state["historia"] = []
 
-with st.form("formularz_operacji", clear_on_submit=True):
-    towar_input = st.text_input("Nazwa towaru:")
-    ilosc_input = st.number_input("Ilość:", min_value=1, value=1, step=1)
-    typ_operacji = st.selectbox("Wybierz rodzaj operacji:", ["Przyjęcie", "Wydanie"])
-    
-    zatwierdz = st.form_submit_button("Wykonaj operację")
-    
-    if zatwierdz:
-        if not towar_input.strip():
-            st.error("Musisz podać nazwę towaru!")
+# =========================
+# FUNKCJE
+# =========================
+
+def zapisz_historie(nazwa, typ, ilosc):
+    st.session_state["historia"].append({
+        "Data": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "Towar": nazwa,
+        "Operacja": typ,
+        "Ilość": ilosc
+    })
+
+
+def eksport_excel():
+    output = BytesIO()
+
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        st.session_state["towary"].to_excel(
+            writer, index=False, sheet_name="Towary"
+        )
+
+        pd.DataFrame(
+            st.session_state["historia"]
+        ).to_excel(
+            writer, index=False, sheet_name="Historia"
+        )
+
+    return output.getvalue()
+
+
+# =========================
+# NAGŁÓWEK
+# =========================
+
+st.title("📦 Magazyn Elektroniki")
+st.caption("System zarządzania stanami magazynowymi")
+
+towary = st.session_state["towary"]
+
+# =========================
+# DASHBOARD
+# =========================
+
+liczba_produktow = len(towary)
+suma_sztuk = int(towary["liczba"].sum())
+niskie_stany = int((towary["liczba"] <= 5).sum())
+
+col1, col2, col3 = st.columns(3)
+
+col1.metric("📦 Liczba produktów", liczba_produktow)
+col2.metric("📊 Łączna liczba sztuk", suma_sztuk)
+col3.metric("⚠️ Niskie stany", niskie_stany)
+
+st.divider()
+
+# =========================
+# ZAKŁADKI
+# =========================
+
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📥 Operacje",
+    "📋 Towary",
+    "📈 Statystyki",
+    "🕒 Historia"
+])
+
+# =========================
+# OPERACJE
+# =========================
+
+with tab1:
+
+    st.subheader("Nowa operacja magazynowa")
+
+    lista_towarow = sorted(towary["nazwa"].tolist())
+
+    with st.form("operacja"):
+
+        if lista_towarow:
+            wybrany_towar = st.selectbox(
+                "Wybierz towar",
+                lista_towarow
+            )
         else:
-            try:
-                if typ_operacji == "Przyjęcie":
-                    st.session_state["towary"] = przyjecie(
-                        st.session_state["towary"], 
-                        towar_input, 
-                        ilosc_input
+            wybrany_towar = None
+
+        typ = st.selectbox(
+            "Rodzaj operacji",
+            ["Przyjęcie", "Wydanie"]
+        )
+
+        ilosc = st.number_input(
+            "Ilość sztuk",
+            min_value=1,
+            value=1,
+            step=1
+        )
+
+        zatwierdz = st.form_submit_button(
+            "Wykonaj operację",
+            use_container_width=True
+        )
+
+        if zatwierdz:
+
+            if wybrany_towar is None:
+                st.error("Brak produktów w magazynie.")
+
+            else:
+                try:
+                    if typ == "Przyjęcie":
+                        nowy_stan = przyjecie(
+                            st.session_state["towary"],
+                            wybrany_towar,
+                            ilosc
+                        )
+
+                    else:
+                        nowy_stan = wydanie(
+                            st.session_state["towary"],
+                            wybrany_towar,
+                            ilosc
+                        )
+
+                    st.session_state["towary"] = nowy_stan
+
+                    zapisz_historie(
+                        wybrany_towar,
+                        typ,
+                        ilosc
                     )
-                    st.success(f"Pomyślnie przyjęto {ilosc_input} szt. towaru '{towar_input.strip()}'")
-                elif typ_operacji == "Wydanie":
-                    st.session_state["towary"] = wydanie(
-                        st.session_state["towary"], 
-                        towar_input, 
-                        ilosc_input
+
+                    st.success(
+                        f"{typ}: {ilosc} szt. – {wybrany_towar}"
                     )
-                    st.success(f"Pomyślnie wydano {ilosc_input} szt. towaru '{towar_input.strip()}'")
-            except ValueError as e:
-                st.error(str(e))
 
-# Sekcja 2: Stan Magazynu i Wyszukiwarka (Dodatkowa funkcjonalność)
-st.subheader("📊 Aktualny stan magazynowy")
+                except ValueError as e:
+                    st.error(str(e))
 
-# Wyszukiwarka i filtrowanie
-wyszukiwanie = st.text_input("🔍 Wyszukaj towar po nazwie:", "")
-minimalny_stan = st.slider("Pokaż tylko towary o stanie większym lub równym:", 0, 100, 0)
 
-# Filtrowanie ramki danych na potrzeby wyświetlania
-df_wyswietlany = st.session_state["towary"].copy()
+# =========================
+# LISTA TOWARÓW
+# =========================
 
-if wyszukiwanie:
-    df_wyswietlany = df_wyswietlany[
-        df_wyswietlany['nazwa'].str.contains(wyszukiwanie, case=False, na=False)
-    ]
+with tab2:
 
-df_wyswietlany = df_wyswietlany[df_wyswietlany['liczba'] >= minimalny_stan]
+    st.subheader("Aktualny stan magazynowy")
 
-# Wyświetlanie tabeli
-st.dataframe(df_wyswietlany, use_container_width=True, hide_index=True)
+    szukaj = st.text_input(
+        "🔍 Wyszukaj produkt"
+    )
+
+    pokaz_niskie = st.checkbox(
+        "Pokaż tylko niskie stany"
+    )
+
+    df = st.session_state["towary"].copy()
+
+    if szukaj:
+        df = df[
+            df["nazwa"].str.contains(
+                szukaj,
+                case=False,
+                na=False
+            )
+        ]
+
+    if pokaz_niskie:
+        df = df[df["liczba"] <= 5]
+
+    st.dataframe(
+        df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    st.download_button(
+        "📥 Pobierz Excel",
+        data=eksport_excel(),
+        file_name="magazyn.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+
+# =========================
+# STATYSTYKI
+# =========================
+
+with tab3:
+
+    st.subheader("Statystyki magazynu")
+
+    df = st.session_state["towary"]
+
+    st.bar_chart(
+        df.set_index("nazwa")["liczba"]
+    )
+
+    st.subheader("Produkty z niskim stanem")
+
+    niskie = df[df["liczba"] <= 5]
+
+    if not niskie.empty:
+        st.dataframe(
+            niskie,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.success("Wszystkie produkty mają odpowiedni stan.")
+
+
+# =========================
+# HISTORIA
+# =========================
+
+with tab4:
+
+    st.subheader("Historia operacji")
+
+    historia = pd.DataFrame(
+        st.session_state["historia"]
+    )
+
+    if historia.empty:
+        st.info("Nie wykonano jeszcze żadnych operacji.")
+    else:
+        st.dataframe(
+            historia.sort_values(
+                "Data",
+                ascending=False
+            ),
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.download_button(
+            "📥 Pobierz historię",
+            data=historia.to_csv(
+                index=False
+            ).encode("utf-8-sig"),
+            file_name="historia_magazynu.csv",
+            mime="text/csv"
+        )
